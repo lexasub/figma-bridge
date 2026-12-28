@@ -31,7 +31,7 @@ const ExportResponse = z.object({
 
 export const getBasicInfo = defineTool({
   description:
-    "Get essential context about the current file in one cheap call: file name, every page, the top-level frames (artboards) of the current page with dimensions, font families in use, and local paint styles (design tokens). Call get_basic_info first to understand the canvas situation before any other tool.",
+    "Get essential context about the current file in one cheap call: file key, file name, every page, the top-level frames (artboards) of the current page with dimensions, font families in use, and local paint styles (design tokens). Call get_basic_info first to understand the canvas situation before any other tool.",
   schema: z.object({}),
   annotations: { readOnlyHint: true },
   run: () =>
@@ -46,6 +46,7 @@ export const getBasicInfo = defineTool({
     } catch {}
   }
   return {
+    fileKey: typeof figma.fileKey === "string" ? figma.fileKey : null,
     fileName: file.name,
     pages: file.children.map(p => ({ id: p.id, name: p.name })),
     currentPage: { id: page.id, name: page.name },
@@ -199,6 +200,7 @@ export const getGuide = defineTool({
           "6. get_screenshot — verify visually after every mutation batch.",
          "7. notify — toast the human when a step completes.",
          "8. get_variables — read design tokens from local and subscribed library collections (alias-resolved, node mode context via node_id, mode_map overrides, out_file for big dumps).",
+         "9. get_comments — read comments on the current or another file through the Figma REST API (needs FIGMA_TOKEN with file_comments:read; file_key for another file, node_id for one thread). The file open in Figma may be a copy (\"(Copy)\" in file_name) with no comments — check file_name/warnings in the result; for the original's comments pass its file_key or ask the user for the original file URL.",
          "Notes:",
          "- execute runs arbitrary Plugin API code; prefer the named tools, fall back to execute for anything they miss. Pass out_file to save the JSON result to a file on the server when it is large.",
          "- get_node includes boundTokens (bound variables resolved for that node); get_bound_tokens does the same for one node directly.",

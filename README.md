@@ -11,6 +11,11 @@ take screenshots of the canvas to check its work.
 
 Everything runs on your machine. The plugin only talks to `localhost`.
 
+Reading Figma comments goes through the Figma REST API from the MCP server
+(`GET /v1/files/:key/comments`); it needs a personal access token with the
+`file_comments:read` scope in the `FIGMA_TOKEN` environment variable. No token no
+problem if you don't use `get_comments`.
+
 ## How it works
 
 ```text
@@ -147,6 +152,29 @@ open, the same command returns `2` for `execute 1+1`.
 | `get_selection` | What you have selected in Figma right now. |
 | `set_selection` | Select nodes and scroll the viewport to them. |
 | `export_node` | Export a node as PNG, JPG, SVG, or PDF. |
+| `get_comments` | Read file comments through the Figma REST API (`FIGMA_TOKEN`, scope `file_comments:read`). Defaults to the file open in Figma (`figma.fileKey`), `file_key` for another file (e.g. the original when the open file is a copy), `node_id` to keep one thread, `as_md` for markdown. Response includes `file_name` and `warnings[]` when an empty copy-named file may not be the original. |
+
+### Reading comments
+
+The Figma Plugin API does not expose comments, so `get_comments` calls
+`GET https://api.figma.com/v1/files/:key/comments` from the server instead. Create
+a personal access token in Figma **Settings > Security > Personal access tokens**
+with the `file_comments:read` scope and export it as `FIGMA_TOKEN` for the MCP
+server (for example in `mcpServers.figma-bridge.env` in your host's MCP config,
+`file_key` can be omitted for the file open in
+Figma when the development/private plugin has `enablePrivatePluginApi` in its
+manifest; otherwise copy the key from the file URL
+`https://www.figma.com/file/<file_key>/...`.
+
+Beware of copies: an open file named `... (Copy)` has its own `file_key` and no
+comments even when the original has them. `get_comments` always returns
+`file_name` (via `GET /v1/files/:key/meta`) and adds a `warnings[]` entry when a
+copy-named file returns no comments, telling the caller to pass the original's
+`file_key` or ask the user for the original URL.
+
+Rate limits apply per Figma user and plan (comments are a Tier 2 endpoint: e.g.
+25/min with a Dev or Full seat on Professional, 5/min with a View/Collab seat).
+On HTTP 429 the tool reports `Retry-After` and the plan tier from the response.
 
 ## Troubleshooting
 

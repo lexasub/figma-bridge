@@ -4,6 +4,7 @@
 
 import { z } from "zod";
 import { log } from "./logger";
+import { commentTools } from "./tools/comments";
 import { readTools } from "./tools/read";
 import { mutateTools } from "./tools/mutate";
 import { pageTools } from "./tools/pages";
@@ -13,7 +14,7 @@ import { InitializeParams, RpcRequest, ToolsCallParams, isNotification } from ".
 
 export const SERVER_INFO = { name: "figma-bridge", version: "0.3.0" };
 
-const TOOLS: Record<string, Tool> = { ...readTools, ...mutateTools, ...pageTools };
+const TOOLS: Record<string, Tool> = { ...readTools, ...commentTools, ...mutateTools, ...pageTools };
 
 function reply(id: unknown, result: unknown) {
   return { jsonrpc: "2.0", id, result };
