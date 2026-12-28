@@ -127,9 +127,12 @@ open, the same command returns `2` for `execute 1+1`.
 
 | Tool | What it does |
 | --- | --- |
-| `execute` | Run any Plugin API code. `figma` is in scope and the last expression is returned as JSON. |
+| `execute` | Run any Plugin API code. `figma` is in scope and the last expression is returned as JSON. `out_file` writes the JSON result to a server-side path and returns `{path, bytes}`; `timeout_ms` raises the per-call limit (default 30 s, max 300 s). |
 | `get_tree` | The node tree under a node (default: the document): ids, names, types, layout, text, and sizes, capped by `max_depth`. |
-| `get_node` | Full detail for one node: fills, strokes, effects, text style, constraints, transform, children. |
+| `get_node` | Full detail for one node: fills, strokes, effects, text style, constraints, transform, children, plus `boundTokens` (bound variables resolved for the node's modes). |
+| `get_bound_tokens` | Every variable bound on one node: field, variable name, collection, type, resolved value, and the node's resolved modes. |
+| `get_variables` | Design tokens from local and subscribed library collections: alias-resolved values, node mode context (`node_id`), `mode_map` overrides, TSV or JSON, optional `out_file`. |
+| `get_computed_styles` | Fills, strokes, typography, radius, opacity for many nodes in one call, plus `bound`: property to variable name(s). |
 | `get_layout` | A 2D ASCII map of one frame with px rulers, the columns its children share, and overflow, overlap, and near-miss alignment issues. Read it before and after moving nodes. |
 | `get_screenshot` | Render the canvas or one node to an image. This is how the agent sees its work. |
 | `notify` | Show a toast in Figma so you see what the agent did. |

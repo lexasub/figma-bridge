@@ -1,12 +1,14 @@
 import * as tree from "./tree";
 import * as layout from "./layout";
 import * as nodes from "./nodes";
+import * as variables from "./variables";
 import type { BridgeRequest, MethodDef } from "./protocol";
 
 export const METHODS: Record<string, MethodDef> = {
   ping: nodes.ping,
   get_tree: tree.getTree,
   get_node: tree.getNode,
+  get_bound_tokens: variables.getBoundTokens,
   get_layout: layout.getLayout,
   create_frame: nodes.createFrame,
   create_text: nodes.createText,

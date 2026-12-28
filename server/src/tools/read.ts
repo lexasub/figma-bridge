@@ -2,10 +2,13 @@
  * Read tools: orientation, structure, layout, search, screenshots, exports.
  */
 
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, resolve as resolvePath } from "node:path";
 import { z } from "zod";
 import { callPlugin, exec, selectionCache } from "../relay-client";
 import { defineTool, image, json, text, type Content } from "./registry";
 import { SELECTION_CACHE_MS, wildcardToRegex } from "../util";
+import { boundTokens, getVariables } from "./variables";
 
 const LayoutResponse = z.object({
   map: z.string(),
@@ -194,11 +197,13 @@ export const getGuide = defineTool({
           "4. find_nodes — locate every node matching text, a fill color, or computed styles (font size, family, opacity, dimensions, corner radius, paint-style tokens) before bulk edits.",
           "5. Mutate with create_frame / create_text / set_properties / set_fills / set_strokes / set_effects / set_image_fill / clone_node / delete_node.",
           "6. get_screenshot — verify visually after every mutation batch.",
-          "7. notify — toast the human when a step completes.",
-          "Notes:",
-          "- execute runs arbitrary Plugin API code; prefer the named tools, fall back to execute for anything they miss.",
-          "- Fonts must be loaded before use: await figma.loadFontAsync({family, style}) inside execute.",
-          "- set_selection scrolls the human to the nodes you are editing.",
+         "7. notify — toast the human when a step completes.",
+         "8. get_variables — read design tokens from local and subscribed library collections (alias-resolved, node mode context via node_id, mode_map overrides, out_file for big dumps).",
+         "Notes:",
+         "- execute runs arbitrary Plugin API code; prefer the named tools, fall back to execute for anything they miss. Pass out_file to save the JSON result to a file on the server when it is large.",
+         "- get_node includes boundTokens (bound variables resolved for that node); get_bound_tokens does the same for one node directly.",
+         "- Fonts must be loaded before use: await figma.loadFontAsync({family, style}) inside execute.",
+         "- set_selection scrolls the human to the nodes you are editing.",
         ].join("\n"),
       ),
     ),
@@ -206,9 +211,24 @@ export const getGuide = defineTool({
 
 export const execute = defineTool({
   description:
-    "Run arbitrary Figma Plugin API code inside the Figma desktop app. `figma` is in scope. The value of the last expression is returned as JSON. Prefer the named tools (get_basic_info, get_tree, find_nodes, get_layout) for reading; use execute for what they miss. Read before you mutate, get_screenshot after, then notify so the human sees a toast.",
-  schema: z.object({ code: z.string().describe("Plugin API code to run") }),
-  run: (args) => exec(args.code).then(json),
+    "Run arbitrary Figma Plugin API code inside the Figma desktop app. `figma` is in scope. The value of the last expression is returned as JSON. Prefer the named tools (get_basic_info, get_tree, find_nodes, get_layout, get_variables) for reading; use execute for what they miss. Read before you mutate, get_screenshot after, then notify so the human sees a toast. Pass out_file to write the JSON result to a file on the server (returns {path, bytes}); pass timeout_ms for long batches.",
+  schema: z.object({
+    code: z.string().describe("Plugin API code to run"),
+    out_file: z.string().optional().describe("Write the pretty JSON result to this server-side path; response is {path, bytes}"),
+    timeout_ms: z.number().int().positive().optional().describe("Per-call timeout in ms (default 30000, max 300000)"),
+  }),
+  run: async (args) => {
+    const started = Date.now();
+    const value = await exec(args.code, args.timeout_ms);
+    if (args.out_file) {
+      const path = resolvePath(args.out_file);
+      const body = JSON.stringify(value, null, 2) + "\n";
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, body, "utf8");
+      return json({ path, bytes: Buffer.byteLength(body, "utf8"), ms: Date.now() - started });
+    }
+    return json(value);
+  },
 });
 
 export const getTree = defineTool({
@@ -261,10 +281,22 @@ export const getTreeSummary = defineTool({
 
 export const getNode = defineTool({
   description:
-    "Full detail for one node: fills, strokes, effects, text style, constraints, absolute transform, children ids.",
+    "Full detail for one node: fills, strokes, effects, text style, constraints, absolute transform, children ids, plus boundTokens (every bound variable resolved for the node's modes).",
   schema: z.object({ node_id: z.string() }),
   annotations: { readOnlyHint: true },
-  run: (args) => callPlugin("get_node", { nodeId: args.node_id }).then(json),
+  run: (args) =>
+    Promise.all([
+      callPlugin("get_node", { nodeId: args.node_id }),
+      boundTokens(args.node_id).catch((e) => ({ error: e instanceof Error ? e.message : String(e) })),
+    ]).then(([node, tokens]) => json({ ...(node as Record<string, unknown>), boundTokens: tokens })),
+});
+
+export const getBoundTokens = defineTool({
+  description:
+    "Resolve every variable bound on one node (boundVariables) for that node's modes: field, variable name, collection, type, formatted value (#rrggbb[@alpha] for COLOR), plus the node's resolved modes per collection.",
+  schema: z.object({ node_id: z.string().describe("Node ID") }),
+  annotations: { readOnlyHint: true },
+  run: (args) => boundTokens(args.node_id).then(json),
 });
 
 export const getLayout = defineTool({
@@ -335,7 +367,7 @@ export const getSelection = defineTool({
 
 export const getComputedStyles = defineTool({
   description:
-    "Get computed styles for one or more nodes in one call: fills and strokes as hex (or paint type for non-solid), font family/size/style for text, cornerRadius, opacity. Returns a map of nodeId to styles. Use it to read exact values before a bulk find_nodes or set_properties.",
+    "Get computed styles for one or more nodes in one call: fills and strokes as hex (or paint type for non-solid), font family/size/style for text, cornerRadius, opacity, plus bound: property -> variable name(s) for every bound variable on the node. Returns a map of nodeId to styles. Use it to read exact values before a bulk find_nodes or set_properties.",
   schema: z.object({ node_ids: z.array(z.string()).describe("Node IDs to read") }),
   annotations: { readOnlyHint: true },
   run: (args) =>
@@ -361,6 +393,33 @@ export const getComputedStyles = defineTool({
     } catch {}
     try { if ("cornerRadius" in n && typeof n.cornerRadius === "number") s.cornerRadius = n.cornerRadius; } catch {}
     try { if ("opacity" in n) s.opacity = n.opacity; } catch {}
+    try {
+      if ("boundVariables" in n && n.boundVariables && typeof n.boundVariables === "object") {
+        const b = {};
+        const add = async (field, alias) => {
+          if (!alias || typeof alias.id !== "string") return;
+          let label = alias.id;
+          try {
+            const v = await figma.variables.getVariableByIdAsync(alias.id);
+            if (v) label = v.name;
+          } catch {}
+          if (b[field] === undefined) b[field] = label;
+          else if (Array.isArray(b[field])) b[field].push(label);
+          else b[field] = [b[field], label];
+        };
+        for (const [field, value] of Object.entries(n.boundVariables)) {
+          if (!value) continue;
+          if (field === "componentProperties" && typeof value === "object" && !Array.isArray(value)) {
+            for (const [prop, alias] of Object.entries(value)) await add("componentProperties." + prop, alias);
+          } else if (Array.isArray(value)) {
+            for (const alias of value) await add(field, alias);
+          } else {
+            await add(field, value);
+          }
+        }
+        if (Object.keys(b).length) s.bound = b;
+      }
+    } catch {}
     out[id] = s;
   }
   return out;
@@ -431,6 +490,8 @@ export const readTools = {
   get_tree: getTree,
   get_tree_summary: getTreeSummary,
   get_node: getNode,
+  get_bound_tokens: getBoundTokens,
+  get_variables: getVariables,
   get_layout: getLayout,
   get_screenshot: getScreenshot,
   get_selection: getSelection,

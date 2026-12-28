@@ -113,18 +113,19 @@ async function ensureRelay() {
   );
 }
 
-export function callPlugin(method: string, params: unknown): Promise<unknown> {
+export function callPlugin(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
   return ensureRelay().then(
     () =>
       new Promise((resolve, reject) => {
         const cid = nextCallId++;
+        const ms = Math.max(1_000, timeoutMs ?? CALL_TIMEOUT_MS);
         const timer = setTimeout(() => {
           pending.delete(cid);
-          reject(new Error(`Figma call ${method} timed out after ${CALL_TIMEOUT_MS / 1000}s`));
-        }, CALL_TIMEOUT_MS);
+          reject(new Error(`Figma call ${method} timed out after ${ms / 1000}s`));
+        }, ms);
         pending.set(cid, { resolve, reject, timer });
-        relay!.send(JSON.stringify({ cid, method, params }));
-        log.debug({ method, cid }, "plugin call");
+        relay!.send(JSON.stringify({ cid, method, params, ...(timeoutMs ? { timeoutMs: ms } : {}) }));
+        log.debug({ method, cid, ms }, "plugin call");
       }),
   );
 }
@@ -138,8 +139,8 @@ function rejectAllPending(err: Error) {
 }
 
 /** Run arbitrary Plugin API code inside Figma; resolves with the last expression's value. */
-export function exec(code: string): Promise<unknown> {
-  return callPlugin("execute", { code }).then((r) => {
+export function exec(code: string, timeoutMs?: number): Promise<unknown> {
+  return callPlugin("execute", { code }, timeoutMs).then((r) => {
     if (r && typeof r === "object" && "value" in r) {
       return r.value;
     }

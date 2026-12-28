@@ -111,10 +111,18 @@ Bun.serve({
         return;
       }
       const id = nextCallId++;
+      const timeoutMs =
+        typeof msg.timeoutMs === "number" && Number.isFinite(msg.timeoutMs)
+          ? Math.max(1_000, Math.min(300_000, msg.timeoutMs))
+          : 30_000;
       const timer = setTimeout(() => {
         pending.delete(id);
-        send(ws, { cid: msg.cid, ok: false, error: `Figma call ${msg.method} timed out after 30s` });
-      }, 30_000);
+        send(ws, {
+          cid: msg.cid,
+          ok: false,
+          error: `Figma call ${msg.method} timed out after ${timeoutMs / 1000}s`,
+        });
+      }, timeoutMs);
       pending.set(id, {
         resolve: (result) => send(ws, { cid: msg.cid, ok: true, result }),
         reject: (err) => send(ws, { cid: msg.cid, ok: false, error: err.message }),

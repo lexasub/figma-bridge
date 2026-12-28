@@ -50,6 +50,7 @@ const NODE_KEYS = [
   "paddingLeft", "paddingRight", "paddingTop", "paddingBottom",
   "cornerRadius", "opacity", "visible", "characters", "fontSize",
   "fontName", "textAlignHorizontal", "textAlignVertical", "lineHeight", "letterSpacing",
+  "boundVariables", "resolvedVariableModes",
 ] as const;
 
 export const getNode = method(z.object({ nodeId: z.string() }), async ({ nodeId }) => {
